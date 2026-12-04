@@ -241,6 +241,7 @@
   let labelEditing = $state(false);
   const tabs = ['Overview', 'Files', 'Peers', 'Trackers', 'Options'];
   let s = $derived(stage(t));
+  let verifying = $derived(t.status === 1 || t.status === 2);
   let control = $derived(transferControl(t));
   let tree = $derived(fileTree(t.files || []));
   let hasFolders = $derived(tree.some((n) => n.children.length));
@@ -498,11 +499,13 @@
           <span class="status-dot" class:pulse={s.active && !t.rateDownload && !t.rateUpload}
           ></span>
           <h3>{s.label}</h3>
-          {#if s.progress !== undefined && t.percentDone < 1}<b>{percent(s.progress)}</b>{/if}
+          {#if s.progress !== undefined && t.percentDone < 1 && !verifying}<b
+              >{percent(s.progress)}</b
+            >{/if}
           {#if !mobile}{@render stageActions()}{/if}
         </div>
-        <p>{t.errorString || s.detail}</p>
-        {#if t.percentDone < 1}<div
+        <p>{verifying ? s.detail : t.errorString || s.detail}</p>
+        {#if t.percentDone < 1 || t.status === 2}<div
             class="detail-progress"
             class:indeterminate={s.active && s.progress === undefined}
           >

@@ -432,9 +432,12 @@ export class Client {
     if (!ids.length || !this.online) return;
     const connection = this.connection;
     this.busy = new Set([...this.busy, ...ids]);
+    const verifying = method === 'torrent-verify';
+    if (verifying) this.toast('Requesting file verification…');
     try {
       await this.rpc.call(method, { ids, ...args });
       if (connection !== this.connection) return;
+      if (verifying) this.toast('File verification requested');
       await this.poll(true);
     } catch (e) {
       if (connection === this.connection) this.toast(e instanceof Error ? e.message : String(e));

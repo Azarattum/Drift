@@ -152,6 +152,38 @@ test('stages, compact overview, graph, search, and right-click menu', async ({ p
   await page.getByRole('textbox', { name: 'Search transfers' }).fill('debian');
   await expect(page.getByTestId('torrent-row')).toHaveCount(1);
 });
+test('local verification shows its request and progress despite a storage error', async ({
+  page,
+}) => {
+  const { torrents, calls } = await server(page);
+  const target = torrents[0];
+  Object.assign(target, {
+    status: 0,
+    percentDone: 1,
+    error: 3,
+    rateDownload: 0,
+    rateUpload: 0,
+    errorString: 'Please Verify Local Data! Piece #5013 is corrupt.',
+  });
+  const row = page.getByTestId('torrent-row').filter({ hasText: target.name });
+  await expect(row.getByText('Download blocked', { exact: true })).toBeVisible();
+  await row.hover();
+  await row.getByRole('button', { name: `Actions for ${target.name}` }).click();
+  await page.getByRole('menuitem', { name: 'Verify local files' }).click();
+  await expect(page.getByText('File verification requested', { exact: true })).toBeVisible();
+  expect(calls).toContainEqual({ method: 'torrent-verify', arguments: { ids: [target.id] } });
+
+  target.status = 1;
+  await expect(row.getByText('Queued for check', { exact: true })).toBeVisible();
+  Object.assign(target, { status: 2, recheckProgress: 0.63 });
+  await expect(row.getByText('Checking files', { exact: true })).toBeVisible();
+  await expect(row.locator('.torrent-subline').getByText('63% verified')).toBeVisible();
+  await expect(row.locator('.row-progress')).toBeVisible();
+
+  target.status = 0;
+  await expect(row.getByText('Download blocked', { exact: true })).toBeVisible();
+});
+
 test('file tree checkboxes send the complete folder selection; peers include a real graph', async ({
   page,
 }) => {

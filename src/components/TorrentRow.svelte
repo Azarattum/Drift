@@ -36,6 +36,8 @@
     menuOpen?: boolean;
   } = $props();
   let s = $derived(stage(t));
+  let verifying = $derived(t.status === 1 || t.status === 2);
+  let detail = $derived(verifying ? s.detail : t.errorString || s.detail);
   let full = $derived(client.isFullSpeed(t));
   let control = $derived(transferControl(t));
   let available = $state(false);
@@ -123,14 +125,12 @@
         {#if t.rateDownload > 0}<ArrowDown size={14} />{speed(
             t.rateDownload,
           )}{:else if t.rateUpload > 0}<ArrowUp size={14} />{speed(t.rateUpload)}{/if}
-      </span><span class="size muted" title={t.errorString || s.detail}
-        >{t.errorString || s.tone === 'amber' || s.tone === 'red'
-          ? t.errorString || s.detail
-          : t.status === 2
-            ? s.detail
-            : t.metadataPercentComplete < 1
-              ? 'Retrieving file list'
-              : `${bytes(t.sizeWhenDone)}${t.percentDone < 1 ? ` · ${percent(t.percentDone)}` : ''}`}</span
+      </span><span class="size muted" title={detail}
+        >{verifying || t.errorString || s.tone === 'amber' || s.tone === 'red'
+          ? detail
+          : t.metadataPercentComplete < 1
+            ? 'Retrieving file list'
+            : `${bytes(t.sizeWhenDone)}${t.percentDone < 1 ? ` · ${percent(t.percentDone)}` : ''}`}</span
       >{#if t.bandwidthPriority === 1 || t.bandwidthPriority === -1}<span
           class="torrent-priority"
           title="Bandwidth priority relative to other torrents"
@@ -154,7 +154,7 @@
     </div>
     <div
       class="row-progress"
-      class:finished={t.percentDone === 1}
+      class:finished={t.percentDone === 1 && t.status !== 2}
       class:indeterminate={s.active && s.progress === undefined}
     >
       <span
@@ -162,7 +162,7 @@
       ></span>
     </div>
   </div>
-  <div class="row-stage-detail muted" title={s.detail}>{t.errorString || s.detail}</div>
+  <div class="row-stage-detail muted" title={detail}>{detail}</div>
   <div class="row-metrics">
     <div class="row-speeds">
       {#if t.rateDownload > 0}<span class="download" title="Download speed"

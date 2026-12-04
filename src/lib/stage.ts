@@ -7,26 +7,6 @@ export type Stage = {
   progress?: number;
 };
 export function stage(t: Torrent, now = Date.now() / 1000): Stage {
-  const trackers = t.trackerStats || [];
-  const peers = t.peersConnected || 0;
-  const unreachable =
-    trackers.length > 0 &&
-    trackers.every((x) => x.lastAnnounceTime > 0 && !x.lastAnnounceSucceeded);
-  if (t.error === 3)
-    return {
-      label: 'Download blocked',
-      detail: t.errorString || 'Check storage and permissions',
-      tone: 'red',
-      active: false,
-    };
-  if (t.status === 0)
-    return {
-      label: t.percentDone === 1 ? 'Completed' : 'Paused',
-      detail: t.percentDone === 1 ? 'All selected files downloaded' : 'Resume to continue',
-      tone: 'neutral',
-      active: false,
-      progress: t.percentDone,
-    };
   if (t.status === 1)
     return {
       label: 'Queued for check',
@@ -42,6 +22,21 @@ export function stage(t: Torrent, now = Date.now() / 1000): Stage {
       active: true,
       progress: t.recheckProgress,
     };
+  if (t.error === 3)
+    return {
+      label: 'Download blocked',
+      detail: t.errorString || 'Check storage and permissions',
+      tone: 'red',
+      active: false,
+    };
+  if (t.status === 0)
+    return {
+      label: t.percentDone === 1 ? 'Completed' : 'Paused',
+      detail: t.percentDone === 1 ? 'All selected files downloaded' : 'Resume to continue',
+      tone: 'neutral',
+      active: false,
+      progress: t.percentDone,
+    };
   if (t.status === 3 || t.status === 5)
     return {
       label: t.status === 3 ? 'Queued' : 'Queued to seed',
@@ -50,6 +45,11 @@ export function stage(t: Torrent, now = Date.now() / 1000): Stage {
       active: false,
       progress: t.percentDone,
     };
+  const trackers = t.trackerStats || [];
+  const peers = t.peersConnected || 0;
+  const unreachable =
+    trackers.length > 0 &&
+    trackers.every((x) => x.lastAnnounceTime > 0 && !x.lastAnnounceSucceeded);
   if (t.metadataPercentComplete < 1) {
     if (peers)
       return {

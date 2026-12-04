@@ -5,6 +5,12 @@ Release tags and web/native package versions use the same semantic version.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-04
+
+### Fixed
+
+- Acknowledge local file verification requests and show verification progress even when a storage error blocks downloading.
+
 ## [0.3.1] - 2026-11-26
 
 ### Fixed
