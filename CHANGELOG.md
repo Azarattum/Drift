@@ -5,6 +5,12 @@ Release tags and web/native package versions use the same semantic version.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-25
+
+### Fixed
+
+- Decode unsupported Matroska audio tracks (AC-3, E-AC-3, DTS, TrueHD) with a companion Web Audio decoder so audio playback and track switching work over plain LAN HTTP and without WebCodecs `VideoFrame`.
+
 ## [0.3.2] - 2026-12-04
 
 ### Fixed
