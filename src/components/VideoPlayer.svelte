@@ -48,6 +48,7 @@
   } from '../lib/playback';
   import { loadPlayerEngine } from '../lib/player-engine';
   import {
+    canEnhanceAudio,
     canEnhanceFormats,
     mediaTrackLabel,
     needsAudioDecoder,
@@ -55,6 +56,7 @@
     type MatroskaTrack,
   } from '../lib/media-format';
   import type { openEmbeddedSubtitles } from '../lib/embedded-subtitles';
+  import type { AudioEngine } from '../lib/audio-engine';
   import type { FormatEngine } from '../lib/format-engine';
   import { fetchSubtitle, subtitleLabel, type SubtitleSource } from '../lib/subtitles';
   let { torrent, fileIndex, close }: { torrent: Torrent; fileIndex?: number; close: () => void } =
@@ -68,11 +70,15 @@
   let source = $state('');
   let enhanced = $state(false);
   let enhancing = $state(false);
+  let audioEnhanced = $state(false);
   let formatAttempted = false;
+  let audioAttempted = false;
   let formatProbed = false;
   let containerProbe: Promise<void> | undefined;
   let formatEngine: FormatEngine | undefined;
   let formatCleanup: Promise<void> = Promise.resolve();
+  let audioEngine: AudioEngine | undefined;
+  let audioCleanup: Promise<void> = Promise.resolve();
   let audioNotice = $state('');
   type NativeAudioTrack = { label: string; language: string; enabled: boolean };
   type NativeAudioTracks = EventTarget & ArrayLike<NativeAudioTrack>;
@@ -98,6 +104,7 @@
     audioOptionsSource.map(
       (track, i) =>
         (!enhanced &&
+          !audioEnhanced &&
           !remuxed &&
           nativeAudioTracks.length > 1 &&
           'label' in track &&
@@ -114,7 +121,7 @@
         audioIndex = nativeAudioTracks.findIndex((track) => track.enabled);
       else if (!containerAudio.length) audioIndex = -1;
     }
-    if (enhanced || remuxed) return;
+    if (enhanced || audioEnhanced || remuxed) return;
     untrack(update);
     for (const event of ['addtrack', 'removetrack', 'change'])
       tracks?.addEventListener(event, update);
@@ -123,30 +130,101 @@
         tracks?.removeEventListener(event, update);
     };
   });
+  async function enhanceAudio(index: number, muteNativeVideo = false) {
+    if (!video || audioEngine || !canEnhanceAudio() || phase !== 'ready') return false;
+    if (!muteNativeVideo && audioAttempted) return false;
+    audioAttempted = true;
+    const target = video;
+    const url = source;
+    const signal = controller.signal;
+    const hadPrevious = remuxed;
+    audioSwitching = true;
+    if (muteNativeVideo) audioStatus = 'Switching audio…';
+    try {
+      const { attachAudioEngine } = await import('../lib/audio-engine');
+      if (signal.aborted || disposed || target !== video || source !== url) return false;
+      await audioCleanup;
+      if (signal.aborted || disposed || target !== video || source !== url) return false;
+      const engine = await attachAudioEngine(
+        target,
+        url,
+        index,
+        signal,
+        muteNativeVideo || hadPrevious,
+      );
+      if (signal.aborted || disposed || target !== video || source !== url) {
+        await engine.destroy();
+        return false;
+      }
+      audioEngine = engine;
+      audioEnhanced = true;
+      audioIndex = index;
+      audioNotice = '';
+      audioStatus = '';
+      return true;
+    } catch {
+      if (!signal.aborted && !disposed && target === video && source === url) {
+        if (muteNativeVideo) audioStatus = 'This browser can’t play the selected audio format.';
+        else audioNotice = 'This browser can’t play the audio in this video.';
+      }
+      return false;
+    } finally {
+      if (!disposed && target === video && source === url) audioSwitching = false;
+    }
+  }
   async function setAudio(index: number) {
     audioStatus = '';
     const engine = formatEngine;
-    if (!engine) {
-      if (remuxed || nativeAudioTracks.length <= 1) {
-        if (containerAudio[index] && index !== audioIndex) await switchStreamAudio(index);
-        return;
+    if (engine) {
+      const track = formatAudioTracks[index];
+      if (!track || audioSwitching) return;
+      audioSwitching = true;
+      try {
+        await engine.setAudioTrack(track.id);
+        if (engine === formatEngine) audioIndex = index;
+      } catch {
+        if (engine === formatEngine) audioStatus = 'Could not switch audio tracks.';
+      } finally {
+        if (engine === formatEngine) audioSwitching = false;
       }
-      if (!nativeAudioTracks[index]) return;
-      for (const [i, track] of nativeAudioTracks.entries()) track.enabled = i === index;
-      audioIndex = index;
       return;
     }
-    const track = formatAudioTracks[index];
-    if (!track || audioSwitching) return;
-    audioSwitching = true;
-    try {
-      await engine.setAudioTrack(track.id);
-      if (engine === formatEngine) audioIndex = index;
-    } catch {
-      if (engine === formatEngine) audioStatus = 'Could not switch audio tracks.';
-    } finally {
-      if (engine === formatEngine) audioSwitching = false;
+    const companion = audioEngine;
+    if (companion) {
+      if (!containerAudio[index] || audioSwitching || index === audioIndex) return;
+      audioSwitching = true;
+      audioStatus = 'Switching audio…';
+      try {
+        await companion.setAudioTrack(index);
+        if (companion === audioEngine) {
+          audioIndex = index;
+          audioStatus = '';
+        }
+      } catch {
+        if (companion === audioEngine) audioStatus = 'Could not switch audio tracks.';
+      } finally {
+        if (companion === audioEngine) audioSwitching = false;
+      }
+      return;
     }
+    if (remuxed || nativeAudioTracks.length <= 1) {
+      const track = containerAudio[index];
+      if (!track || index === audioIndex) return;
+      if (video && needsAudioDecoder(track.codec, video)) {
+        if (canEnhanceAudio()) {
+          const currentCodec = containerAudio[Math.max(0, audioIndex)]?.codec;
+          await enhanceAudio(index, !needsAudioDecoder(currentCodec, video));
+        } else {
+          audioStatus = 'This browser can’t play the selected audio format.';
+        }
+        return;
+      }
+      await switchStreamAudio(index);
+      return;
+    }
+    if (!nativeAudioTracks[index]) return;
+    for (const [i, track] of nativeAudioTracks.entries()) track.enabled = i === index;
+    audioIndex = index;
   }
   async function switchStreamAudio(index: number, seekTime?: number, nativeFailed = false) {
     const target = video;
@@ -181,8 +259,9 @@
       remuxRequest = previous && !attached ? previous : null;
       remuxPrevious = null;
       audioSwitching = false;
-      audioStatus =
-        'Could not switch audio tracks. Try again when more of the file has downloaded.';
+      audioStatus = complete
+        ? 'Could not switch audio tracks.'
+        : 'Could not switch audio tracks. Try again when more of the file has downloaded.';
       if (nativeFailed) {
         remuxed = false;
         pendingSeek = time;
@@ -235,7 +314,24 @@
         },
       );
       if (!ready) failure();
-    } catch {
+    } catch (error) {
+      if (
+        !attached &&
+        !nativeFailed &&
+        !request.signal.aborted &&
+        remuxRequest === request &&
+        !disposed &&
+        error instanceof Error &&
+        /unsupported/i.test(error.message) &&
+        canEnhanceAudio()
+      ) {
+        remuxRequest = previous ?? null;
+        remuxPrevious = null;
+        audioSwitching = false;
+        const currentCodec = containerAudio[Math.max(0, audioIndex)]?.codec;
+        await enhanceAudio(index, !video || !needsAudioDecoder(currentCodec, video));
+        return;
+      }
       failure();
     } finally {
       clearTimeout(timeout);
@@ -892,6 +988,9 @@
     const engine = formatEngine;
     formatEngine = undefined;
     if (engine) formatCleanup = engine.destroy().catch(() => {});
+    const companion = audioEngine;
+    audioEngine = undefined;
+    if (companion) audioCleanup = companion.destroy().catch(() => {});
     remuxRequest?.abort();
     remuxPrevious?.abort();
     remuxRequest = null;
@@ -924,7 +1023,9 @@
     selected = file;
     enhanced = false;
     enhancing = false;
+    audioEnhanced = false;
     formatAttempted = false;
+    audioAttempted = false;
     formatProbed = false;
     containerProbe = undefined;
     audioNotice = '';
@@ -1032,10 +1133,15 @@
             containerAudio.findIndex((track) => track.preferred),
           );
       }
-      const codec = (containerAudio.find((track) => track.preferred) ?? containerAudio[0])?.codec;
-      if (enhanced || remuxed || !needsAudioDecoder(codec, target)) return;
-      if (!canEnhanceFormats()) audioNotice = 'This browser can’t play the audio in this video.';
-      else void enhanceFormat();
+      const preferred = Math.max(
+        0,
+        containerAudio.findIndex((track) => track.preferred),
+      );
+      const codec = containerAudio[preferred]?.codec;
+      if (enhanced || audioEnhanced || remuxed || !needsAudioDecoder(codec, target)) return;
+      if (canEnhanceFormats()) void enhanceFormat();
+      else if (canEnhanceAudio() && !audioAttempted) void enhanceAudio(preferred, false);
+      else audioNotice = 'This browser can’t play the audio in this video.';
     });
     return containerProbe;
   }
@@ -1381,6 +1487,7 @@
           use:fitPlayer
           class="watch-canvas"
           data-format-enhanced={enhanced || undefined}
+          data-audio-enhanced={audioEnhanced || undefined}
           class:watch-fullscreen={fullscreen}
           class:watch-keyboard={keyboardControls}
           class:watch-resuming={resume !== null}
@@ -1814,7 +1921,7 @@
       controller.abort();
       selected = null;
       phase = 'choose';
-      await Promise.all([tick(), formatCleanup]);
+      await Promise.all([tick(), formatCleanup, audioCleanup]);
     }}
     deleted={() => {
       const file = discardTarget!;

@@ -9,6 +9,18 @@ export function canEnhanceFormats(): boolean {
   );
 }
 
+// Companion audio decoding only needs WebAssembly and Web Audio, so it also
+// works over plain LAN HTTP and in browsers without WebCodecs VideoFrame.
+export function canEnhanceAudio(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof WebAssembly !== 'undefined' &&
+    (typeof AudioContext !== 'undefined' ||
+      typeof (window as Window & { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext !== 'undefined')
+  );
+}
+
 type Element = { id: number; start: number; end: number };
 function element(bytes: Uint8Array, at: number, limit: number): Element | undefined {
   function vint(offset: number, id: boolean) {
@@ -88,10 +100,11 @@ export function matroskaTracks(bytes: Uint8Array): MatroskaTrack[] {
 }
 
 export function needsAudioDecoder(codec: string | undefined, video: HTMLVideoElement): boolean {
+  if (!codec) return false;
   const mime =
-    codec === 'A_DTS'
+    codec === 'A_DTS' || codec.startsWith('A_DTS/')
       ? 'dtsc'
-      : codec === 'A_TRUEHD'
+      : codec === 'A_TRUEHD' || codec === 'A_MLP'
         ? 'mlpa'
         : codec === 'A_AC3'
           ? 'ac-3'

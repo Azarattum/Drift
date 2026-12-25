@@ -1209,6 +1209,111 @@ test('DTS audio uses the lazy decoder with existing play, volume, seek and clean
   expect(errors).toEqual([]);
 });
 
+test('DTS audio plays via companion Web Audio decoder without VideoFrame or secure context', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium');
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+    Object.defineProperty(window, 'VideoFrame', { value: undefined, configurable: true });
+    const createGain = AudioContext.prototype.createGain;
+    const analysers: AnalyserNode[] = [];
+    Object.assign(window, { companionAnalysers: analysers });
+    AudioContext.prototype.createGain = function () {
+      const gain = createGain.call(this);
+      const connect = gain.connect.bind(gain);
+      gain.connect = ((destination: AudioNode) => {
+        if (destination === this.destination) {
+          const analyser = this.createAnalyser();
+          analyser.fftSize = 256;
+          analysers.push(analyser);
+          connect(analyser);
+          analyser.connect(destination);
+          return destination;
+        }
+        return connect(destination);
+      }) as typeof gain.connect;
+      return gain;
+    };
+  });
+  await setup(page, { dts: true });
+  const canvas = page.locator('.watch-canvas');
+  await expect(canvas).toHaveAttribute('data-audio-enhanced', 'true', { timeout: 30000 });
+  await expect(page.locator('.watch-heading')).not.toContainText(
+    'This browser can’t play the audio',
+  );
+  if (await page.locator('video').evaluate((v: HTMLVideoElement) => v.paused))
+    await page.getByRole('button', { name: 'Play', exact: true }).first().click();
+  await expect
+    .poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime), {
+      timeout: 15000,
+    })
+    .toBeGreaterThan(0.5);
+  const audioEnergy = () =>
+    page.evaluate(() => {
+      const analysers = (window as unknown as { companionAnalysers: AnalyserNode[] })
+        .companionAnalysers;
+      return Math.max(
+        0,
+        ...analysers
+          .filter((a) => a.context.state === 'running')
+          .map((analyser) => {
+            const samples = new Float32Array(analyser.fftSize);
+            analyser.getFloatTimeDomainData(samples);
+            return Math.max(...samples.map(Math.abs));
+          }),
+      );
+    });
+  await expect.poll(audioEnergy, { timeout: 15000 }).toBeGreaterThan(0.001);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect
+    .poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.paused))
+    .toBe(true);
+  await page.locator('video').evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 4;
+  });
+  await page.getByRole('button', { name: 'Play', exact: true }).first().click();
+  await expect
+    .poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(4.5);
+  await expect.poll(audioEnergy, { timeout: 15000 }).toBeGreaterThan(0.001);
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await expect(page.locator('dialog')).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { companionAnalysers: AnalyserNode[] }).companionAnalysers.every(
+          (a) => a.context.state === 'closed',
+        ),
+      ),
+    )
+    .toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('companion audio decoder switches tracks without VideoFrame or secure context', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium');
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+    Object.defineProperty(window, 'VideoFrame', { value: undefined, configurable: true });
+  });
+  await setup(page, { multipleAudio: true });
+  const canvas = page.locator('.watch-canvas');
+  await expect(canvas).toHaveAttribute('data-audio-enhanced', 'true', { timeout: 30000 });
+  const audio = page.getByLabel('Audio track', { exact: true });
+  await expect(audio).toHaveValue('0');
+  await expect(audio.locator('option')).toHaveCount(2);
+  await audio.selectOption('1');
+  await expect(audio).toHaveValue('1', { timeout: 15000 });
+  await expect(page.locator('.watch-subtitle-status')).toHaveCount(0);
+});
+
 test('unavailable capabilities preserve native playback without loading codecs', async ({
   page,
   browserName,
@@ -1216,15 +1321,17 @@ test('unavailable capabilities preserve native playback without loading codecs',
   test.skip(browserName !== 'chromium');
   await page.addInitScript(() => {
     Object.defineProperty(window, 'VideoFrame', { value: undefined });
+    Object.defineProperty(window, 'AudioContext', { value: undefined });
+    Object.defineProperty(window, 'webkitAudioContext', { value: undefined });
   });
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));
   await setup(page, { dts: true });
   await expect(page.locator('.watch-heading')).toContainText('This browser can’t play the audio');
   await expect(page.locator('video')).toBeVisible();
-  expect(requests.some((url) => /format-engine|format-codecs|avbridge|\.wasm/.test(url))).toBe(
-    false,
-  );
+  expect(
+    requests.some((url) => /format-engine|audio-engine|format-codecs|avbridge|\.wasm/.test(url)),
+  ).toBe(false);
 });
 
 test('missing optional codec assets fail clearly without repeated native reconnects', async ({
